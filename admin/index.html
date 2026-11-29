@@ -35,6 +35,7 @@
   tr:last-child td { border-bottom:none; }
   .nm { font-weight:600; }
   .ph { font-family:Consolas,monospace; color:#5A6072; font-size:12.5px; }
+  .eqd { margin-top:6px; padding-top:4px; border-top:1px solid #E3E6EE; display:flex; flex-direction:column; gap:2px; font-size:9.5px; line-height:1.25; font-weight:600; color:#1F6B42; white-space:nowrap; }
   .tr { color:#8891A0; font-size:11.5px; margin-top:2px; }
   .badge { display:inline-block; font-size:11px; font-weight:700; padding:3px 8px; border-radius:999px; }
   .b-yes { background:#DDF0E3; color:#1F6B42; }
@@ -194,6 +195,7 @@
   const $ = (id) => document.getElementById(id);
   let db, auth, F, A;            // F = firestore module, A = auth module
   let records = [];
+  let enquiryLog = {}, enquiryOk = true;   // enquiry dates: { techId: [time, time, ...] } latest first
   let outreach = {}, outreachOk = true;   // WhatsApp invitation log: { phone: { at, count } }
   const FOLLOWUP_DAYS = 15;
 
@@ -202,6 +204,17 @@
   function digits(s) { return String(s || "").replace(/\D/g, ""); }
 
   const TRIAL_LEADS = 10, GRACE_LEADS = 2, PAID_DAYS = 90;
+  function enqDate(t) {
+    const d = new Date(t);
+    const day = d.toLocaleString("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "short" });
+    const tm = d.toLocaleString("en-US", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", hour12: true }).toLowerCase();
+    return day + ", " + tm;
+  }
+  function enqBlock(id) {
+    const a = (enquiryLog[id] || []).filter((x) => x > 0).slice(0, 6);
+    if (!a.length) return "";
+    return '<div class="eqd">' + a.map((t) => "<span>" + enqDate(t) + "</span>").join("") + "</div>";
+  }
   function ms(t) { return t && t.toMillis ? t.toMillis() : (typeof t === "number" ? t : 0); }
   function statusOf(r) {
     const leads = r.leadCount || 0;
@@ -483,7 +496,7 @@
               <div class="ld">${leadsText(r)}</div>${activeToday(r) ? '<div class="tr" style="color:#1F6B42;font-weight:600">' + (liveNow(r) ? "Online now" : "Active " + ago(ms(r.updatedAt))) + '</div>' : ""}${ms(r.lastLeadAt) ? '<div class="tr" style="color:#1F6B42;font-weight:600">Last enquiry ' + ago(ms(r.lastLeadAt)) + '</div>' : ""}${notJoined(r) ? '<div class="tr">Added by you · ' + esc(r.area || "") + '</div>' : ""}</td>
           <td>${(() => { const st = statusOf(r); return `<span class="chipf ${st.cls}">${st.label}</span><div class="tr">${esc(st.extra)}</div>`; })()}
               <div style="margin-top:4px"><span class="badge ${r.verified === true ? "b-yes" : "b-no"}">${r.verified === true ? "Verified" : "Unverified"}</span></div></td>
-          <td><a class="wa"${notJoined(r) ? ' data-track="' + esc(r.id) + '"' : ""} href="${IS_MOBILE ? "whatsapp://send?phone=" + esc(wa) + waQ : "https://wa.me/" + esc(wa) + waQ}"${IS_MOBILE ? "" : ' target="_blank" rel="noopener"'}>WhatsApp</a></td>
+          <td><a class="wa"${notJoined(r) ? ' data-track="' + esc(r.id) + '"' : ""} href="${IS_MOBILE ? "whatsapp://send?phone=" + esc(wa) + waQ : "https://wa.me/" + esc(wa) + waQ}"${IS_MOBILE ? "" : ' target="_blank" rel="noopener"'}>WhatsApp</a>${enqBlock(r.id)}</td>
         </tr>`;
       }).join("");
     }
@@ -588,7 +601,12 @@
         const og = await F.getDocs(F.collection(db, "outreach"));
         og.docs.forEach((d) => { const x = d.data(); outreach[d.id] = { at: ms(x.lastAt), count: x.count || 0 }; });
       } catch (e) { outreachOk = false; }
-      setStatus(`Loaded ${records.length} record(s).` + (outreachOk ? "" : " (Messaged marks are not active yet - the new Firebase rules are needed.)"), "ok");
+      enquiryLog = {}; enquiryOk = true;
+      try {
+        const eg = await F.getDocs(F.query(F.collection(db, "enquiries"), F.orderBy("at", "desc"), F.limit(300)));
+        eg.docs.forEach((d) => { const x = d.data(); if (x.techId) (enquiryLog[x.techId] = enquiryLog[x.techId] || []).push(ms(x.at)); });
+      } catch (e) { enquiryOk = false; }
+      setStatus(`Loaded ${records.length} record(s).` + (outreachOk ? "" : " (Messaged marks are not active yet - the new Firebase rules are needed.)") + (enquiryOk ? "" : " (Enquiry dates are not active yet - the new Firebase rule is needed.)"), "ok");
       const nf = records.filter((r) => statusOf(r).key === "followup").length;
       const nu = records.filter((r) => r.verified !== true).length;
       $("summary").textContent = `🟢 Online now: ${records.filter(liveNow).length} · 📅 Active today: ${records.filter(activeToday).length}  |  Needs follow-up: ${nf} · Unverified: ${nu}`;
