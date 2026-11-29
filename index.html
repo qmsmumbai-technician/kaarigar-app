@@ -635,7 +635,7 @@ function initUserApp() {
   let allDocs = [];
   const VERIFIED_TICK_SVG_USER = '<svg class="verified-tick" viewBox="0 0 24 24" aria-label="Verified"><path fill="#2E8B57" d="M12 1.5l2.6 2 3.3-.2 1.2 3.1 2.8 1.8-.9 3.2.9 3.2-2.8 1.8-1.2 3.1-3.3-.2-2.6 2-2.6-2-3.3.2-1.2-3.1-2.8-1.8.9-3.2-.9-3.2 2.8-1.8 1.2-3.1 3.3.2z"/><path fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M7.8 12.4l3 3 5.6-6"/></svg>';
   let db = null;
-  let fsDocRef = null, fsUpdateDoc = null, fsIncrement = null, fsServerTs = null;
+  let fsDocRef = null, fsUpdateDoc = null, fsIncrement = null, fsServerTs = null, fsAddDoc = null, fsColl = null;
 
   tradeGrid.innerHTML = TRADES.map(t => `
     <button class="tile" data-trade="${t.id}">
@@ -950,6 +950,8 @@ function initUserApp() {
           fsUpdateDoc(ref, { leadCount: fsIncrement(1) })
             .then(() => fsUpdateDoc(ref, { lastLeadAt: fsServerTs ? fsServerTs() : Date.now() }).catch(() => {}))
             .catch(() => {});
+          // Also keep one small record (technician + server time, nothing about the customer) so the admin can see the enquiry dates.
+          if (fsAddDoc && fsColl && fsServerTs) { try { fsAddDoc(fsColl(db, "enquiries"), { techId: techId, at: fsServerTs() }).catch(() => {}); } catch (e) {} }
         }
       });
     });
@@ -1018,7 +1020,7 @@ function initUserApp() {
       const fs = await import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js");
       const app = initializeApp(firebaseConfig);
       db = fs.getFirestore(app);
-      fsDocRef = fs.doc; fsUpdateDoc = fs.updateDoc; fsIncrement = fs.increment; fsServerTs = fs.serverTimestamp;
+      fsDocRef = fs.doc; fsUpdateDoc = fs.updateDoc; fsIncrement = fs.increment; fsServerTs = fs.serverTimestamp; fsAddDoc = fs.addDoc; fsColl = fs.collection;
       fs.onSnapshot(fs.collection(db, "technicians"), (snapshot) => {
         allDocs = snapshot.docs.map(d => ({ ...d.data(), _id: d.id }));
         renderHero();
