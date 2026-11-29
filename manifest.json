@@ -1,7 +1,7 @@
 {
   "id": "./index.html",
-  "name": "Kaarigar",
-  "short_name": "Kaarigar",
+  "name": "My Kaarigar",
+  "short_name": "My Kaarigar",
   "description": "Find nearby technicians and call them directly.",
   "lang": "en",
   "categories": ["lifestyle"],
