@@ -30,6 +30,7 @@ jobs:
           const APP_URL = "https://qmsmumbai-technician.github.io/kaarigar-app/";
           const ms = (t) => (t && t.toMillis ? t.toMillis() : 0);
           const todayIST = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+          if (process.env.GITHUB_EVENT_NAME === "schedule") { const n = new Date(Date.now() + 5.5 * 3600 * 1000); if (n.getUTCHours() * 60 + n.getUTCMinutes() > 690) { console.log("Too late for a morning reminder (after 11:30 AM India time). Nothing sent."); process.exit(0); } }
           (async () => {
             const cfg = await db.doc("settings/morningReminder").get();
             if (cfg.exists && cfg.data().paused === true) { console.log("Paused from admin screen. Nothing sent."); return; }
