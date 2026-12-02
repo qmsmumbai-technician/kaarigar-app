@@ -396,25 +396,58 @@
       let area = null;
       if (pp.pin) area = { lat: pp.pin.lat, lng: pp.pin.lng, label: (areaTxt || "Pinned location").slice(0, 40), pinned: true };
       else area = matchArea(areaTxt);
-      let state = "ok", why = "";
-      if (!phone) { state = "bad"; why = "Number not valid"; }
+      const areaWhy = pp.note || "Area not recognised - add a Google Maps link or lat, lng";
+      let state = "ok", why = "", kind = "";
+      if (!phone) { state = "bad"; why = "Number not valid"; kind = "other"; }
       else if (existing.has(phone)) { state = "skip"; why = "Already in database - skipped"; }
       else if (seen.has(phone)) { state = "skip"; why = "Repeated in list - skipped"; }
-      else if (!tid) { state = "bad"; why = "Trade not recognised"; }
-      else if (!area) { state = "bad"; why = pp.note || "Area not recognised - add a Google Maps link or lat, lng"; }
+      else if (!tid) { state = "bad"; why = "Trade not recognised"; kind = "trade"; }
+      else if (!area) { state = "bad"; why = areaWhy; kind = "other"; }
       if (phone) seen.add(phone);
-      return { name: name || "", phone, tid, area, areaText: areaTxt, tradeText: trade, state, why };
+      return { name: name || "", phone, tid, area, areaText: areaTxt, tradeText: trade, state, why, kind, areaWhy, wasTrade: kind === "trade" };
     });
+    impFilter = "all";
+    renderImp();
+  }
+  let impFilter = "all";
+  function renderImp() {
+    const FILTERS = [["all", "All"], ["ok", "OK"], ["skip", "Skipped"], ["trade", "Trade not recognised"], ["other", "Other problems"]];
+    const inF = (r, f) => f === "all" || (f === "ok" && r.state === "ok" && !r.wasTrade) || (f === "skip" && r.state === "skip") || (f === "trade" && r.wasTrade) || (f === "other" && r.state === "bad" && r.kind === "other");
+    const cnt = (f) => impRows.filter((r) => inF(r, f)).length;
+    const shown = impRows.map((r, i) => ({ r, i })).filter((x) => inF(x.r, impFilter));
     const ok = impRows.filter((r) => r.state === "ok");
     const sk = impRows.filter((r) => r.state === "skip").length;
     const bd = impRows.filter((r) => r.state === "bad").length;
+    const tradeLeft = impRows.filter((r) => r.kind === "trade").length;
+    const chips = FILTERS.map(([f, l]) => `<button type="button" data-f="${f}" style="padding:4px 10px;font-size:12px;border-radius:999px;border:1px solid ${impFilter === f ? "#1C2541" : "#C9CED8"};background:${impFilter === f ? "#1C2541" : "#fff"};color:${impFilter === f ? "#fff" : "#1C2541"};min-height:0">${l} ${cnt(f)}</button>`).join(" ");
+    const resCell = (r, i) => r.wasTrade
+      ? `<select data-i="${i}" style="width:100%;font-size:12.5px"><option value="">Choose trade…</option>${Object.entries(TRADE_LABELS).sort((a, b) => a[1].localeCompare(b[1])).map(([id, l]) => `<option value="${id}"${r.tid === id ? " selected" : ""}>${esc(l)}</option>`).join("")}</select><div class="${r.state === "ok" ? "good" : r.kind === "trade" ? "bad" : "bad"}" style="margin-top:3px">${r.state === "ok" ? "✓ OK" : r.kind === "trade" ? "Not added until you choose" : esc(r.why)}</div>`
+      : `<span class="${r.state === "ok" ? "good" : r.state === "skip" ? "skip" : "bad"}">${r.state === "ok" ? "✓ OK" : esc(r.why)}</span>`;
     $("imp-result").innerHTML = impRows.length ? `<p style="font-size:13px;font-weight:600;margin:10px 0 6px">${ok.length} will be added · ${sk} skipped · ${bd} need fixing</p>
-      <table class="pv"><thead><tr><th>Technician</th><th>Trade · Area</th><th>Result</th></tr></thead><tbody>${impRows.map((r) =>
-      `<tr><td><div class="nm">${esc(r.name) || "<span class='muted'>(blank)</span>"}</div><div class="ph">${esc(r.phone || "")}</div></td><td>${esc(r.tradeText)}<div class="tr">${esc(r.area ? r.area.label : r.areaText)}${r.area && r.area.pinned ? " 📍 " + r.area.lat.toFixed(4) + ", " + r.area.lng.toFixed(4) : ""}</div></td><td class="${r.state === "ok" ? "good" : r.state === "skip" ? "skip" : "bad"}">${r.state === "ok" ? "✓ OK" : esc(r.why)}</td></tr>`).join("")}</tbody></table>
-      ${bd ? '<p class="muted">Rows that need fixing are NOT added. Correct them in the box and tap Check list again.</p>' : ""}` : "";
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 8px">${chips}</div>
+      <table class="pv"><thead><tr><th>Technician</th><th>Trade · Area</th><th>Result</th></tr></thead><tbody>${shown.map(({ r, i }) =>
+      `<tr><td><div class="nm">${esc(r.name) || "<span class='muted'>(blank)</span>"}</div><div class="ph">${esc(r.phone || "")}</div></td><td>${esc(r.tradeText)}<div class="tr">${esc(r.area ? r.area.label : r.areaText)}${r.area && r.area.pinned ? " 📍 " + r.area.lat.toFixed(4) + ", " + r.area.lng.toFixed(4) : ""}</div></td><td>${resCell(r, i)}</td></tr>`).join("") || '<tr><td colspan="3" class="muted">No rows here.</td></tr>'}</tbody></table>
+      ${tradeLeft ? '<p class="muted">' + tradeLeft + ' row(s) have a trade I do not know. Open the "Trade not recognised" filter and choose the trade for each one. Rows left unchosen are NOT added.</p>' : ""}
+      ${bd - tradeLeft > 0 ? '<p class="muted">Other problem rows are NOT added. Correct them in the box and tap Check list again.</p>' : ""}` : "";
     $("imp-add").textContent = `Add ${ok.length} technician${ok.length === 1 ? "" : "s"}`;
     $("imp-add").disabled = ok.length === 0;
   }
+  $("imp-result").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-f]");
+    if (!b) return;
+    impFilter = b.getAttribute("data-f");
+    renderImp();
+  });
+  $("imp-result").addEventListener("change", (e) => {
+    const sel = e.target.closest("select[data-i]");
+    if (!sel) return;
+    const r = impRows[Number(sel.getAttribute("data-i"))];
+    if (!r) return;
+    if (!sel.value) { r.tid = null; r.state = "bad"; r.kind = "trade"; r.why = "Trade not recognised"; }
+    else if (!r.area) { r.tid = sel.value; r.state = "bad"; r.kind = "other"; r.why = r.areaWhy; }
+    else { r.tid = sel.value; r.state = "ok"; r.kind = ""; r.why = ""; }
+    renderImp();
+  });
   $("imp-check").addEventListener("click", parseImport);
   $("imp-add").addEventListener("click", async () => {
     const ok = impRows.filter((r) => r.state === "ok");
