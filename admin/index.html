@@ -152,6 +152,7 @@
     <button class="b-del" id="btn-delete" type="button" disabled>Delete (0)</button>
     <button class="b-main" id="btn-msgmark" type="button" disabled>Mark Messaged (0)</button>
     <button class="b-ghost" id="btn-msgclear" type="button" disabled>Clear Messaged (0)</button>
+    <button class="b-warn wide" id="btn-resetcnt" type="button" disabled>Reset enquiry count to 0 (0)</button>
     <button class="b-main wide" id="btn-chgtrade" type="button">✎ Change / Remove Trade (by mobile number)</button>
     <button class="b-main wide" id="btn-backup" type="button">⬇ Download backup (all technicians)</button>
   </div>
@@ -482,7 +483,8 @@
     $("btn-show").textContent = `Show again (${n})`;
     $("btn-msgmark").textContent = `Mark Messaged (${n})`;
     $("btn-msgclear").textContent = `Clear Messaged (${n})`;
-    ["btn-verify", "btn-unverify", "btn-delete", "btn-paid", "btn-hide", "btn-show", "btn-msgmark", "btn-msgclear"].forEach((id) => { $(id).disabled = n === 0; });
+    $("btn-resetcnt").textContent = `Reset enquiry count to 0 (${n})`;
+    ["btn-verify", "btn-unverify", "btn-delete", "btn-paid", "btn-hide", "btn-show", "btn-msgmark", "btn-msgclear", "btn-resetcnt"].forEach((id) => { $(id).disabled = n === 0; });
   }
 
   function msgText(id) {
@@ -723,7 +725,7 @@
   async function runBatch(verbLabel, fn) {
     const ids = selectedIds();
     if (!ids.length) return;
-    ["btn-verify", "btn-unverify", "btn-delete", "btn-paid", "btn-hide", "btn-show", "btn-msgmark", "btn-msgclear"].forEach((id) => { $(id).disabled = true; });
+    ["btn-verify", "btn-unverify", "btn-delete", "btn-paid", "btn-hide", "btn-show", "btn-msgmark", "btn-msgclear", "btn-resetcnt"].forEach((id) => { $(id).disabled = true; });
     setStatus(`${verbLabel} ${ids.length} record(s)…`);
     let done = 0, failed = 0, firstErr = "";
     for (const id of ids) {
@@ -771,6 +773,12 @@
     if (!ids.length) { alert("None of the ticked technicians has a Messaged mark."); return; }
     if (!confirm(`Remove the Messaged mark from ${ids.length} technician(s)?\n\nThey will show as "Not messaged yet" again.`)) return;
     runBatch("Clearing", (id) => outreach[id] ? F.deleteDoc(F.doc(db, "outreach", id)) : Promise.resolve());
+  });
+  $("btn-resetcnt").addEventListener("click", () => {
+    const n = selectedIds().length;
+    if (!n) return;
+    if (!confirm(`Set the enquiry count to 0 for ${n} technician(s)?\n\nTheir trial starts again at 0 of ${TRIAL_LEADS}. Verified, Paid, Hidden and the enquiry dates are not changed.\n\nDownload the backup first if you may need the old counts.`)) return;
+    runBatch("Resetting", (id) => F.updateDoc(F.doc(db, "technicians", id), { leadCount: 0 }));
   });
   $("btn-delete").addEventListener("click", () => {
     const names = selectedIds().map((id) => { const r = records.find((x) => x.id === id); return r && r.name ? `${r.name} (${id})` : id; }).join("\n");
