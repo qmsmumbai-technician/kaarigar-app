@@ -216,6 +216,13 @@
   .meta-row span { color:#20242C; display:flex; align-items:center; gap:4px; }
   .call-btn { margin-top:10px; display:flex; align-items:center; justify-content:center; gap:8px; background:#F2A93B; color:#1C2541; font-weight:700; font-size:14px; padding:11px; border-radius:8px; text-decoration:none; font-family:'Inter',sans-serif; }
 
+  .call-row { display:flex; gap:8px; margin-top:10px; }
+  .call-row .call-btn { margin-top:0; flex:1; }
+  .wa-btn { flex:1; display:flex; align-items:center; justify-content:center; gap:6px; background:#25A244; color:#fff; font-weight:700; font-size:14px; padding:11px; border:0; border-radius:8px; font-family:'Inter',sans-serif; cursor:pointer; }
+  .cc-say { background:#FFF4DC; color:#8A5A00; border-radius:8px; padding:12px; font-size:15px; line-height:1.7; margin:10px 0 14px; }
+  .cc-say b { font-weight:700; color:#5C3B00; }
+  .cc-go { width:100%; background:#F2A93B; color:#1C2541; border:0; font-weight:700; font-size:16px; padding:13px; border-radius:10px; font-family:'Inter',sans-serif; cursor:pointer; }
+  .cc-cancel { width:100%; background:transparent; color:#6B7280; border:0; font-size:14px; padding:12px; margin-top:6px; font-family:'Inter',sans-serif; cursor:pointer; }
   .loc-btn { margin-top:8px; display:flex; align-items:center; justify-content:center; gap:8px; background:transparent; color:#1C2541; border:1.5px solid #1C2541; font-weight:600; font-size:13px; padding:9px; border-radius:8px; font-family:'Inter',sans-serif; width:100%; cursor:pointer; }
   .loc-sheet-bg { position:fixed; inset:0; background:rgba(10,14,25,.55); z-index:1000; display:none; align-items:flex-end; justify-content:center; }
   .loc-sheet-bg.open { display:flex; }
@@ -577,6 +584,7 @@ function initUserApp() {
     { id:"post_pregnancy_massage", label:"Post Pregnancy Massage", icon:"spa", color:"#D6457A" }
   ];
   const TRADE_MAP = Object.fromEntries(TRADES.map(t => [t.id, t]));
+  const TRADE_HI_CUST = {"plumbing": "प्लंबर", "electrical": "इलेक्ट्रीशियन", "carpentry": "बढ़ई", "ac_technician": "AC टेक्नीशियन", "ro_water": "RO / वॉटर प्यूरीफायर", "washing_machine": "वॉशिंग मशीन", "refrigerator": "फ्रिज", "tv_repair": "TV रिपेयरिंग", "home_cleaning": "घर की सफाई", "pest_control": "पेस्ट कंट्रोल", "window_sliding": "विंडो स्लाइडिंग", "fabrication": "फेब्रिकेशन", "pooja_pandit": "पूजा पंडित", "computer_repair": "कंप्यूटर रिपेयर", "painter": "पेंटर", "marriage_photography": "फोटोग्राफी", "key_maker": "चाबी बनाने वाला", "water_supplier": "पानी सप्लायर", "kabadi_wala": "कबाड़ी वाला", "kadiya_mason": "कडिया – राजमिस्त्री", "vastu_consultant": "वास्तु सलाहकार", "interior_decorator": "इंटीरियर डेकोरेटर", "upholstery_repair": "सोफा / कुर्सी रिपेयर", "inverter_battery": "इन्वर्टर और बैटरी", "garden_care": "बगीचे की कटाई और सिंचाई", "private_chef": "प्राइवेट शेफ – घर पर खाना बनाने वाला", "trip_driver": "ट्रिप ड्राइवर – चालक", "post_pregnancy_massage": "डिलीवरी के बाद मालिश"};  // Hindi trade names for the WhatsApp message
   // A technician stays visible for up to VISIBILITY_WINDOW_MS after their last
   // captured update, even if they never explicitly went offline or closed the
   // app mid-day. Within LIVE_THRESHOLD_MS they're shown as truly "live"; beyond
@@ -900,7 +908,10 @@ function initUserApp() {
             ${t.approx ? `<span>📍 <b style="font-weight:800;color:#D2691E">~${t.distance.toFixed(1)} km</b></span>` : `<span>📍 <b style="font-weight:800;color:#D2691E">${t.distance.toFixed(2)} km</b></span>
             <span>⏱ ~${etaMin(t.distance)} min</span>`}
           </div>
-          <a class="call-btn" href="tel:${escH(t.phone || "")}" data-techid="${escH(t._id || "")}">📞 Call ${escH((t.name || "technician").split(" ")[0])}</a>
+          <div class="call-row">
+            <a class="call-btn" href="tel:${escH(t.phone || "")}" data-techid="${escH(t._id || "")}" data-phone="${escH(t.phone || "")}" data-name="${escH((t.name || "technician").split(" ")[0])}">📞 Call ${escH((t.name || "technician").split(" ")[0])}</a>
+            <button type="button" class="wa-btn" data-techid="${escH(t._id || "")}" data-phone="${escH(t.phone || "")}" data-name="${escH((t.name || "technician").split(" ")[0])}">💬 WhatsApp</button>
+          </div>
           <button type="button" class="loc-btn" data-techid="${escH(t._id || "")}" data-phone="${escH(t.phone || "")}" data-name="${escH((t.name || "technician").split(" ")[0])}">📍 Send my address &amp; location</button>
         </div>
       </div>`;
@@ -940,22 +951,66 @@ function initUserApp() {
     });
     document.querySelectorAll(".call-btn").forEach((el) => {
       el.addEventListener("click", (ev) => {
+        ev.preventDefault();
         const techId = el.dataset.techid;
         const tt = sorted.find((x) => (x._id || "") === techId);
-        if (!tradeLimitAllows(isAll ? (tt && tt.trades) : [currentTrade])) { ev.preventDefault(); showTradeLimitMsg(); return; }
-        // Count at most one enquiry per customer phone per technician per day.
-        if (techId && shouldCountCallToday(techId) && db && fsUpdateDoc && fsDocRef && fsIncrement) {
-          // Count first on its own (this always worked), then try to stamp the time separately so a rule refusing the time can never block the count.
-          const ref = fsDocRef(db, "technicians", techId);
-          fsUpdateDoc(ref, { leadCount: fsIncrement(1) })
-            .then(() => fsUpdateDoc(ref, { lastLeadAt: fsServerTs ? fsServerTs() : Date.now() }).catch(() => {}))
-            .catch(() => {});
-          // Also keep one small record (technician + server time, nothing about the customer) so the admin can see the enquiry dates.
-          if (fsAddDoc && fsColl && fsServerTs) { try { fsAddDoc(fsColl(db, "enquiries"), { techId: techId, at: fsServerTs() }).catch(() => {}); } catch (e) {} }
-        }
+        if (!tradeLimitAllows(isAll ? (tt && tt.trades) : [currentTrade])) { showTradeLimitMsg(); return; }
+        openCallSheet(techId, el.dataset.phone, el.dataset.name);
+      });
+    });
+    document.querySelectorAll(".wa-btn").forEach((el) => {
+      el.addEventListener("click", () => {
+        const techId = el.dataset.techid;
+        const tt = sorted.find((x) => (x._id || "") === techId);
+        if (!tradeLimitAllows(isAll ? (tt && tt.trades) : [currentTrade])) { showTradeLimitMsg(); return; }
+        const tid = isAll ? ((tt && tt.trades && tt.trades[0]) || "") : currentTrade;
+        const tradeHi = TRADE_HI_CUST[tid] || (TRADE_MAP[tid] && TRADE_MAP[tid].label) || "कारीगर";
+        const nm = el.dataset.name || "";
+        const msg = "नमस्ते " + nm + " जी, मैंने आपको My Kaarigar ऐप पर देखा है। मुझे " + tradeHi + " की ज़रूरत है। क्या आप उपलब्ध हैं?";
+        countEnquiry(techId);
+        window.open("https://wa.me/91" + String(el.dataset.phone || "").replace(/\D/g, "").slice(-10) + "?text=" + encodeURIComponent(msg), "_blank");
       });
     });
   }
+
+  // Count at most one enquiry per customer phone per technician per day (a Call or a WhatsApp tap).
+  function countEnquiry(techId) {
+    if (techId && shouldCountCallToday(techId) && db && fsUpdateDoc && fsDocRef && fsIncrement) {
+      // Count first on its own (this always worked), then try to stamp the time separately so a rule refusing the time can never block the count.
+      const ref = fsDocRef(db, "technicians", techId);
+      fsUpdateDoc(ref, { leadCount: fsIncrement(1) })
+        .then(() => fsUpdateDoc(ref, { lastLeadAt: fsServerTs ? fsServerTs() : Date.now() }).catch(() => {}))
+        .catch(() => {});
+      // Also keep one small record (technician + server time, nothing about the customer) so the admin can see the enquiry dates.
+      if (fsAddDoc && fsColl && fsServerTs) { try { fsAddDoc(fsColl(db, "enquiries"), { techId: techId, at: fsServerTs() }).catch(() => {}); } catch (e) {} }
+    }
+  }
+
+  // ---- Confirm step before dialing ----
+  const ccBg = document.createElement("div");
+  ccBg.className = "loc-sheet-bg";
+  ccBg.innerHTML = `<div class="loc-sheet" role="dialog" aria-modal="true">
+    <h3><span id="ccName">कारीगर</span> जी को कॉल करें</h3>
+    <div class="cc-say">जब वे फोन उठाएँ, तो कहें:<br><b>"मैंने आपको My Kaarigar ऐप पर देखा है।"</b></div>
+    <button type="button" class="cc-go" id="ccGo">अभी कॉल करें</button>
+    <button type="button" class="cc-cancel" id="ccCancel">रद्द करें</button>
+  </div>`;
+  document.body.appendChild(ccBg);
+  let ccTech = "", ccPhone = "";
+  function openCallSheet(techId, phone, name) {
+    ccTech = techId; ccPhone = String(phone || "");
+    document.getElementById("ccName").textContent = name || "कारीगर";
+    ccBg.classList.add("open");
+  }
+  function closeCallSheet() { ccBg.classList.remove("open"); }
+  document.getElementById("ccCancel").addEventListener("click", closeCallSheet);
+  ccBg.addEventListener("click", (e) => { if (e.target === ccBg) closeCallSheet(); });
+  document.getElementById("ccGo").addEventListener("click", () => {
+    const techId = ccTech, phone = ccPhone;
+    closeCallSheet();
+    countEnquiry(techId);
+    window.location.href = "tel:" + phone;
+  });
 
 
   // ---- Send my address & location (customer -> technician, via WhatsApp) ----
