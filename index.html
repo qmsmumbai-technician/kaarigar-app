@@ -510,6 +510,13 @@
     <button id="btn-toggle" style="display:none">Go Online<span style="display:block; font-size:12.5px; font-weight:600; margin-top:2px">ऑनलाइन हों</span></button>
     <p class="hint" id="hint">पहले अपना नाम, फ़ोन नंबर और कम से कम एक काम चुनें।</p>
 
+    <div id="push-status" style="display:none; margin-top:10px; text-align:center;">
+      <div id="ps-line" style="font-size:12.5px; line-height:1.5; color:#1C2541;"></div>
+      <button type="button" id="ps-btn" style="display:none; width:100%; margin-top:8px; padding:11px 8px; border:none; border-radius:9px; font-size:13.5px; font-weight:700; color:#1C2541; background:#F2A93B; cursor:pointer; font-family:'Inter',sans-serif;">चालू करने के लिए दबाएँ</button>
+      <button type="button" id="ps-how" class="link-btn" style="display:none; margin:4px auto 0; background:none; border:none; color:#8891A0; font-size:12.5px; text-decoration:underline; cursor:pointer; font-family:'Inter',sans-serif;">कैसे करें</button>
+      <div id="ps-steps" style="display:none; margin-top:6px; font-size:12.5px; line-height:1.7; color:#8891A0;">फ़ोन की सेटिंग्स &gt; ऐप्स &gt; My Kaarigar &gt; नोटिफ़िकेशन &gt; चालू करें। फिर ऐप दोबारा खोलें।</div>
+    </div>
+
     <div class="status-box" id="status"></div>
 
     <!-- PAYWALL (shown when free trial has ended) -->
@@ -1378,6 +1385,7 @@ function initTechApp() {
     techAddServiceEl.style.display = "none";
     toggleBtn.style.display = "block";
     renderTrades();
+    try { document.getElementById("push-status").style.display = "none"; } catch (e) {}
   }
 
   function renderSummaryTrades() {
@@ -1410,6 +1418,7 @@ function initTechApp() {
     toggleBtn.style.display = "block";
     updateToggleState();
     maybeAskPush();
+    renderPushStatus();
   }
 
   let addServiceChoice = null;
@@ -1444,6 +1453,7 @@ function initTechApp() {
     techAddServiceEl.style.display = "block";
     toggleBtn.style.display = "none";
     pushCardEl.style.display = "none";
+    try { document.getElementById("push-status").style.display = "none"; } catch (e) {}
   });
 
   document.getElementById("btn-addservice-back").addEventListener("click", () => {
@@ -1751,6 +1761,7 @@ function initTechApp() {
       const t = await getPushToken();
       if (t && await savePushToken(t)) { st.lastSync = todayStr(); savePushState(st); }
     } catch (e) {}
+    renderPushStatus();
   }
   function maybeAskPush() {
     try {
@@ -1770,6 +1781,7 @@ function initTechApp() {
     st.refusals += 1; st.lastAsk = todayStr();
     savePushState(st);
     pushCardEl.style.display = "none";
+    renderPushStatus();
   }
   document.getElementById("btn-push-no").addEventListener("click", pushRefused);
   document.getElementById("btn-push-yes").addEventListener("click", async () => {
@@ -1784,9 +1796,55 @@ function initTechApp() {
       savePushState(st);
       pushAskEl.style.display = "none";
       pushMsgEl.textContent = "✅ ठीक है! अब से हर सुबह आपको याद दिलाया जाएगा।";
-      setTimeout(() => { pushCardEl.style.display = "none"; }, 4000);
+      setTimeout(() => { pushCardEl.style.display = "none"; renderPushStatus(); }, 4000);
     } catch (e) {
       pushMsgEl.textContent = "⚠ अभी चालू नहीं हो सका। थोड़ी देर बाद फिर कोशिश करें।";
+    }
+  });
+  function renderPushStatus() {
+    const box = document.getElementById("push-status");
+    const line = document.getElementById("ps-line");
+    const btn = document.getElementById("ps-btn");
+    const how = document.getElementById("ps-how");
+    const steps = document.getElementById("ps-steps");
+    try {
+      const inSummary = techSummaryEl.style.display === "block";
+      if (!inSummary || !pushSupported() || !fbApp || !db || pushAskEl.style.display === "block" && pushCardEl.style.display === "block") { box.style.display = "none"; return; }
+      const st = pushState();
+      const perm = Notification.permission;
+      btn.style.display = "none"; how.style.display = "none";
+      if (perm === "granted" && st.enrolled) {
+        line.innerHTML = "🔔 सुबह की याद दिलाना: <b style='color:#1F6B42'>चालू</b> ✅";
+        steps.style.display = "none";
+      } else if (perm === "denied") {
+        line.innerHTML = "🔕 फ़ोन की सेटिंग में नोटिफ़िकेशन बंद हैं";
+        how.style.display = "block";
+      } else {
+        line.innerHTML = "🔕 सुबह की याद दिलाना: <b style='color:#C7401E'>बंद</b>";
+        btn.style.display = "block";
+        steps.style.display = "none";
+      }
+      box.style.display = "block";
+    } catch (e) { box.style.display = "none"; }
+  }
+  document.getElementById("ps-how").addEventListener("click", () => {
+    const el = document.getElementById("ps-steps");
+    el.style.display = el.style.display === "block" ? "none" : "block";
+  });
+  document.getElementById("ps-btn").addEventListener("click", async () => {
+    const line = document.getElementById("ps-line");
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") { renderPushStatus(); return; }
+      const token = await getPushToken();
+      if (!token || !(await savePushToken(token))) throw new Error("token");
+      const st = pushState();
+      st.enrolled = true; st.lastSync = todayStr();
+      savePushState(st);
+      pushCardEl.style.display = "none";
+      renderPushStatus();
+    } catch (e) {
+      line.innerHTML = "⚠ अभी चालू नहीं हो सका। थोड़ी देर बाद फिर कोशिश करें।";
     }
   });
   // Tapping the notification while the app is already open
