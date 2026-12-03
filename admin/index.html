@@ -134,6 +134,8 @@
       <option value="hidden">Hidden</option>
       <option value="activetoday">Active today (latest first)</option>
       <option value="gotenq">Got enquiries (latest first)</option>
+      <option value="remindedtoday">Reminded today (notification sent)</option>
+      <option value="notreminded">Enrolled · not reminded today</option>
       <option value="notjoined">Added by me · not joined yet</option>
       <option value="notmessaged">Not messaged yet (not joined)</option>
       <option value="followupdue">Follow-up due · messaged 15+ days ago</option>
@@ -207,6 +209,8 @@
   let db, auth, F, A;            // F = firestore module, A = auth module
   let records = [];
   let enquiryLog = {}, enquiryOk = true;   // enquiry dates: { techId: [time, time, ...] } latest first
+  let remMap = {};   // pushTokens: { phone: lastReminderDate }
+  const istToday = () => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
   let outreach = {}, outreachOk = true;   // WhatsApp invitation log: { phone: { at, count } }
   const FOLLOWUP_DAYS = 15;
 
@@ -519,6 +523,8 @@
       if (f === "followupdue" && !(notJoined(r) && outreach[r.id] && (Date.now() - outreach[r.id].at) >= FOLLOWUP_DAYS * 86400000)) return false;
       if (f === "activetoday" && !activeToday(r)) return false;
       if (f === "gotenq" && !((r.leadCount || 0) > 0)) return false;
+      if (f === "remindedtoday" && remMap[r.id] !== istToday()) return false;
+      if (f === "notreminded" && !(r.id in remMap && remMap[r.id] !== istToday())) return false;
       if (["followup", "trialover", "trialrunning", "paid", "hidden"].includes(f) && statusOf(r).key !== f) return false;
       return !q || (r.name || "").toLowerCase().includes(q) || r.id.includes(q) || (r.trades || []).map(tradeLabel).join(" ").toLowerCase().includes(q);
     });
@@ -539,7 +545,7 @@
               <div class="ph">${esc(r.id)}</div>
               <div class="tr">${esc((r.trades || []).map(tradeLabel).join(", "))}</div>
               ${notJoined(r) ? '<div class="tr msgd" data-msg="' + esc(r.id) + '" style="' + (outreach[r.id] ? 'color:#8B5E1E' : 'color:#2B6CB0') + ';font-weight:700">' + msgText(r.id) + '</div>' : ""}
-              <div class="ld">${leadsText(r)}</div>${activeToday(r) ? '<div class="tr" style="color:#1F6B42;font-weight:600">' + (liveNow(r) ? "Online now" : "Active " + ago(ms(r.updatedAt))) + '</div>' : ""}${ms(r.lastLeadAt) ? '<div class="tr" style="color:#1F6B42;font-weight:600">Last enquiry ' + ago(ms(r.lastLeadAt)) + '</div>' : ""}${notJoined(r) ? '<div class="tr">Added by you · ' + esc(r.area || "") + '</div>' : ""}</td>
+              <div class="ld">${leadsText(r)}</div>${remMap[r.id] === istToday() ? '<div class="tr" style="color:#1F6B42;font-weight:600">🔔 Reminded today</div>' : ""}${activeToday(r) ? '<div class="tr" style="color:#1F6B42;font-weight:600">' + (liveNow(r) ? "Online now" : "Active " + ago(ms(r.updatedAt))) + '</div>' : ""}${ms(r.lastLeadAt) ? '<div class="tr" style="color:#1F6B42;font-weight:600">Last enquiry ' + ago(ms(r.lastLeadAt)) + '</div>' : ""}${notJoined(r) ? '<div class="tr">Added by you · ' + esc(r.area || "") + '</div>' : ""}</td>
           <td>${(() => { const st = statusOf(r); return `<span class="chipf ${st.cls}">${st.label}</span><div class="tr">${esc(st.extra)}</div>`; })()}
               <div style="margin-top:4px"><span class="badge ${r.verified === true ? "b-yes" : "b-no"}">${r.verified === true ? "Verified" : "Unverified"}</span></div></td>
           <td><a class="wa"${notJoined(r) ? ' data-track="' + esc(r.id) + '"' : ""} href="${IS_MOBILE ? "whatsapp://send?phone=" + esc(wa) + waQ : "https://wa.me/" + esc(wa) + waQ}"${IS_MOBILE ? "" : ' target="_blank" rel="noopener"'}>WhatsApp</a>${enqBlock(r.id)}</td>
@@ -647,6 +653,11 @@
         const og = await F.getDocs(F.collection(db, "outreach"));
         og.docs.forEach((d) => { const x = d.data(); outreach[d.id] = { at: ms(x.lastAt), count: x.count || 0 }; });
       } catch (e) { outreachOk = false; }
+      remMap = {};
+      try {
+        const tg = await F.getDocs(F.collection(db, "pushTokens"));
+        tg.docs.forEach((d) => { remMap[d.id] = d.data().lastReminderDate || ""; });
+      } catch (e) { /* reminder list not available */ }
       enquiryLog = {}; enquiryOk = true;
       try {
         const eg = await F.getDocs(F.query(F.collection(db, "enquiries"), F.orderBy("at", "desc"), F.limit(300)));
