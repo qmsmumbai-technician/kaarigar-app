@@ -380,7 +380,19 @@
     </div>
 
     <div id="screen-list" style="display:none">
-      <button class="back-btn" id="btn-back"><span class="msr" style="font-size:16px">arrow_back</span> All services</button>
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:16px;">
+        <button class="back-btn" id="btn-back" style="margin-bottom:0"><span class="msr" style="font-size:16px">arrow_back</span> All services</button>
+        <label style="display:flex; align-items:center; gap:4px; background:#FFF4DC; color:#8A5A00; border-radius:999px; padding:5px 8px 5px 12px; font-size:12.5px; font-weight:700; font-family:'Inter',sans-serif; flex-shrink:0;">दायरा
+          <select id="range-pick" aria-label="दायरा चुनें" style="border:0; background:transparent; color:#8A5A00; font-weight:700; font-size:12.5px; font-family:'Inter',sans-serif; padding:2px 0; cursor:pointer;">
+            <option value="5.5">5.5 km</option>
+            <option value="10">10 km</option>
+            <option value="20">20 km</option>
+            <option value="30">30 km</option>
+            <option value="40">40 km</option>
+            <option value="50">50 km</option>
+          </select>
+        </label>
+      </div>
       <h3 class="section-title" id="list-heading">0 online now</h3>
       <div id="list-content"></div>
     </div>
@@ -724,9 +736,21 @@ function initUserApp() {
   locate();
 
   let listStart = 0;
+  let rangeKm = DEFAULT_RANGE_KM;
+  const rangePick = document.getElementById("range-pick");
+  const kmText = (k) => (k === 5.5 ? "5.5" : String(Math.round(k)));
+  rangePick.addEventListener("change", () => {
+    const v = parseFloat(rangePick.value);
+    rangeKm = (v >= 5.5 && v <= 50) ? v : DEFAULT_RANGE_KM;
+    listStart = 0;
+    renderList();
+    window.scrollTo(0, 0);
+  });
+  function resetRange() { rangeKm = DEFAULT_RANGE_KM; rangePick.value = "5.5"; }
   function openTrade(trade) {
     currentTrade = trade;
     listStart = 0;
+    resetRange();
     screenServices.style.display = "none";
     screenList.style.display = "block";
     listContent.innerHTML = `<div class="searching"><div class="spinner"></div>SEARCHING LIVE DATABASE…</div>`;
@@ -735,6 +759,7 @@ function initUserApp() {
   }
   function closeTrade() {
     currentTrade = null;
+    resetRange();
     screenList.style.display = "none";
     screenServices.style.display = "block";
     window.scrollTo(0, 0);
@@ -840,7 +865,7 @@ function initUserApp() {
     const trade = isAll ? null : TRADE_MAP[currentTrade];
 
     let usedRange = DEFAULT_RANGE_KM;
-    let pool = computeFiltered(currentTrade, DEFAULT_RANGE_KM);
+    let pool = computeFiltered(currentTrade, rangeKm);
     if (pool.length === 0) {
       const expanded = computeFiltered(currentTrade, EXPANDED_RANGE_KM);
       if (expanded.length > 0) { pool = expanded; usedRange = EXPANDED_RANGE_KM; }
@@ -864,6 +889,7 @@ function initUserApp() {
     const pageItems = isCapped ? sorted.slice(listStart, pgEnd) : sorted;
     const countText = isCapped ? `${listStart + 1}–${pgEnd} of ${sorted.length}` : `${sorted.length}`;
     listHeading.textContent = isAll ? `${countText} technicians near you` : `${countText} ${trade.label.toLowerCase()} near you`;
+    listHeading.innerHTML += `<div style="font-size:11px; color:${rangeKm > DEFAULT_RANGE_KM ? "#C77D1E" : "#8891A0"}; font-weight:600; font-family:'JetBrains Mono',monospace; margin-top:4px;">Within ${kmText(rangeKm)} km · nearest first</div>`;
     if (usedRange !== DEFAULT_RANGE_KM) {
       listHeading.innerHTML += `<div style="font-size:11px; color:#C77D1E; font-weight:600; font-family:'JetBrains Mono',monospace; margin-top:4px;">None very close — showing technicians a little further away</div>`;
     }
@@ -872,7 +898,9 @@ function initUserApp() {
     }
 
     if (sorted.length === 0) {
-      listContent.innerHTML = `<div class="empty-box">No ${isAll ? "technicians" : trade.label.toLowerCase() + "s"} found within 5.5 km right now. Open the Technician app on another device and go online to test live matching.</div>`;
+      listContent.innerHTML = rangeKm >= 50
+        ? `<div class="empty-box">50 km के अंदर भी कोई कारीगर नहीं मिला। कृपया बाद में फिर देखें।</div>`
+        : `<div class="empty-box">आपके पास (${kmText(rangeKm)} km के अंदर) कोई कारीगर नहीं मिला। ऊपर से दायरा बढ़ाकर देखें।</div>`;
       return;
     }
     listContent.innerHTML = pageItems.map((t) => {
