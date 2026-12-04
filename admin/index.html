@@ -171,6 +171,14 @@
       <div id="imp-result"></div>
     </div>
   </details>
+  <details class="imp" id="rst">
+    <summary>Restore from backup</summary>
+    <div class="box">
+      <p class="muted" style="margin:0 0 8px">Choose the CSV you downloaded with <b>Download backup</b>. Nothing is changed until you tap Restore.</p>
+      <input type="file" id="rst-file" accept=".csv,text/csv" />
+      <div id="rst-result"></div>
+    </div>
+  </details>
   <div id="summary"></div>
   <div id="dash"></div>
   <div id="rem-card" class="card" style="margin:0 0 12px; padding:12px 14px;">
@@ -734,6 +742,120 @@
     setStatus("✓ Backup downloaded: " + records.length + " technicians.", "ok");
   }
   $("btn-backup").addEventListener("click", downloadBackup);
+
+  // ---- Restore from backup (the CSV made by "Download backup") ----
+  let rstRows = [];
+  function parseCsv(text) {
+    text = String(text || "").replace(/^\uFEFF/, "");
+    const rows = []; let row = [], cur = "", q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) { if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+      else if (c === '"') q = true;
+      else if (c === ",") { row.push(cur); cur = ""; }
+      else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(cur); cur = ""; rows.push(row); row = []; }
+      else cur += c;
+    }
+    if (cur !== "" || row.length) { row.push(cur); rows.push(row); }
+    return rows.filter((r) => r.some((x) => String(x).trim() !== ""));
+  }
+  const RST_BOOL = ["online", "verified", "hidden", "imported"];
+  const RST_DATE = ["verifiedAt", "lastLeadAt", "trialStartAt", "paidUntil", "hiddenAt", "importedAt", "updatedAt"];
+  function rstRow(h, cells, n) {
+    const g = (c) => { const i = h[c.toLowerCase()]; return i == null ? "" : String(cells[i] == null ? "" : cells[i]).trim(); };
+    const raw = g("phone");
+    const id = cleanPhone(raw) || (/^t_[A-Za-z0-9]+$/.test(raw) ? raw : null);
+    const out = { n, id, data: null, why: "", name: g("name") };
+    if (!id) { out.why = "Phone number missing or not valid"; return out; }
+    const trades = g("trades").split("|").map((x) => x.trim()).filter((x) => TRADE_LABELS[x]);
+    if (!trades.length) { out.why = "No valid trade"; return out; }
+    const d = { phone: id, name: g("name"), trades };
+    const area = g("area"); if (area) d.area = area;
+    for (const c of ["lat", "lng"]) {
+      const v = g(c);
+      if (v !== "") { const x = Number(v); if (!isFinite(x)) { out.why = c + " is not a number"; return out; } d[c] = x; }
+    }
+    for (const c of RST_BOOL) {
+      const v = g(c).toLowerCase();
+      if (v === "true") d[c] = true; else if (v === "false") d[c] = false;
+      else if (v !== "") { out.why = c + " should be true or false"; return out; }
+    }
+    const lc = g("leadCount");
+    if (lc !== "") { const x = Number(lc); if (!isFinite(x) || x < 0) { out.why = "leadCount is not a number"; return out; } d.leadCount = Math.floor(x); }
+    for (const c of RST_DATE) {
+      const v = g(c);
+      if (v !== "") { const t = Date.parse(v); if (isNaN(t)) { out.why = c + " date not readable"; return out; } d[c] = F.Timestamp.fromMillis(t); }
+    }
+    out.data = d;
+    return out;
+  }
+  function rstExisting() { return new Set(records.map((r) => r.id)); }
+  function renderRst(fileName) {
+    const ex = rstExisting();
+    const seen = new Set();
+    rstRows.forEach((r) => { r.dup = false; if (r.id && r.data) { if (seen.has(r.id)) r.dup = true; seen.add(r.id); } });
+    const okRows = rstRows.filter((r) => r.data && !r.dup);
+    const toNew = okRows.filter((r) => !ex.has(r.id));
+    const toExisting = okRows.filter((r) => ex.has(r.id));
+    const bad = rstRows.filter((r) => !r.data || r.dup);
+    const ow = $("rst-ow") ? $("rst-ow").checked : false;
+    const cnt = toNew.length + (ow ? toExisting.length : 0);
+    const box = (n, label, bg, fg) => `<div style="background:${bg};border-radius:8px;padding:10px"><div style="font-size:20px;font-weight:700;color:${fg}">${n}</div><div style="font-size:12px;color:${fg}">${label}</div></div>`;
+    $("rst-result").innerHTML = `<p class="muted" style="margin:10px 0 8px">${esc(fileName)}</p>
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px">
+        ${box(toNew.length, "will be restored", "#E3F1E8", "#1F6B42")}
+        ${box(toExisting.length, ow ? "already exist, will be overwritten" : "already exist, skipped", "#EEF0F4", "#1C2541")}
+        ${box(bad.length, "have problems", bad.length ? "#FBE6E1" : "#EEF0F4", bad.length ? "#C7401E" : "#1C2541")}
+      </div>
+      ${toExisting.length ? `<label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;line-height:1.5;margin-bottom:10px"><input type="checkbox" id="rst-ow" ${ow ? "checked" : ""} style="margin-top:3px"> Also overwrite the ${toExisting.length} that already exist (their values are replaced with the backup's)</label>` : ""}
+      <button class="b-ok" id="rst-go" type="button" style="width:100%" ${cnt === 0 ? "disabled" : ""}>Restore ${cnt} technician${cnt === 1 ? "" : "s"}</button>
+      ${bad.length ? `<p class="muted" style="margin:10px 0 0">Not restored:<br>${bad.slice(0, 20).map((r) => "Row " + r.n + (r.name ? " (" + esc(r.name) + ")" : "") + ": " + esc(r.dup ? "Repeated phone in file" : r.why)).join("<br>")}${bad.length > 20 ? "<br>…and " + (bad.length - 20) + " more" : ""}</p>` : ""}`;
+    if ($("rst-ow")) $("rst-ow").addEventListener("change", () => renderRst(fileName));
+    $("rst-go").addEventListener("click", () => doRestore(fileName));
+  }
+  $("rst-file").addEventListener("change", async (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    try {
+      const rows = parseCsv(await f.text());
+      if (rows.length < 2) { $("rst-result").innerHTML = '<p style="color:#C7401E;font-weight:600">This file has no technician rows.</p>'; rstRows = []; return; }
+      const h = {};
+      rows[0].forEach((c, i) => { h[String(c).trim().toLowerCase()] = i; });
+      if (h.phone == null || h.trades == null) { $("rst-result").innerHTML = '<p style="color:#C7401E;font-weight:600">This does not look like a Kaarigar backup (phone and trades columns are missing).</p>'; rstRows = []; return; }
+      rstRows = rows.slice(1).map((cells, i) => rstRow(h, cells, i + 2));
+      renderRst(f.name);
+    } catch (err) {
+      rstRows = [];
+      $("rst-result").innerHTML = '<p style="color:#C7401E;font-weight:600">Could not read the file: ' + esc(err.message || err) + "</p>";
+    }
+  });
+  async function doRestore(fileName) {
+    const ex = rstExisting();
+    const ow = $("rst-ow") ? $("rst-ow").checked : false;
+    const seen = new Set();
+    const list = rstRows.filter((r) => {
+      if (!r.data || seen.has(r.id)) return false;
+      seen.add(r.id);
+      return !ex.has(r.id) || ow;
+    });
+    if (!list.length) return;
+    const nOver = list.filter((r) => ex.has(r.id)).length;
+    if (!confirm(`Restore ${list.length} technician(s) from the backup?` + (nOver ? `\n\n${nOver} existing record(s) will have their values replaced with the backup's.` : "\n\nExisting records are not touched."))) return;
+    $("rst-go").disabled = true;
+    let done = 0, failed = 0, firstErr = "";
+    for (let i = 0; i < list.length; i++) {
+      setStatus(`Restoring ${i + 1} of ${list.length}…`);
+      try { await F.setDoc(F.doc(db, "technicians", list[i].id), list[i].data, { merge: true }); done++; }
+      catch (e) { failed++; if (!firstErr) firstErr = e.code || e.message || String(e); }
+    }
+    await loadRecords();
+    rstRows = []; $("rst-file").value = "";
+    $("rst-result").innerHTML = failed
+      ? `<p style="color:#C7401E;font-weight:600">⚠ ${done} restored, ${failed} failed. First reason: ${esc(firstErr)}</p>`
+      : `<p style="color:#1F6B42;font-weight:600">✓ ${done} technician${done === 1 ? "" : "s"} restored.</p>`;
+    if (failed) setStatus(`⚠ ${done} restored, ${failed} failed - reason: ${firstErr}`, "err");
+    else setStatus(`✓ ${done} technician(s) restored from ${fileName}.`, "ok");
+  }
 
   async function runBatch(verbLabel, fn) {
     const ids = selectedIds();
