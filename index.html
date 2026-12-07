@@ -366,12 +366,6 @@
       <div class="section-title">What do you need help with?</div>
       <div class="grid" id="trade-grid"></div>
 
-      <button class="emergency" id="btn-emergency">
-        <div class="siren"><span class="msr" style="font-size:26px">emergency</span></div>
-        <div style="flex:1"><h3>Need help now?</h3><p>See every technician near you, online or offline, any trade</p></div>
-        <div class="arrow"><span class="msr" style="font-size:18px">arrow_forward</span></div>
-      </button>
-
       <div class="trust-strip">
         <div class="trust-item"><div class="ic"><span class="msr" style="color:#2E8B57">verified</span></div><div class="lbl">Verified<br/>technicians</div></div>
         <div class="trust-item"><div class="ic"><span class="msr" style="color:#2F6FA8">schedule</span></div><div class="lbl">Live<br/>availability</div></div>
@@ -677,7 +671,6 @@ function initUserApp() {
     </button>
   `).join("");
   document.querySelectorAll(".tile").forEach(el => el.addEventListener("click", () => openTrade(el.dataset.trade)));
-  document.getElementById("btn-emergency").addEventListener("click", () => openTrade("__all__"));
   document.getElementById("btn-back").addEventListener("click", closeTrade);
   document.getElementById("btn-locate").addEventListener("click", locate);
 
