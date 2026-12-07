@@ -303,7 +303,7 @@
     kadiya_mason: ["kadiya - mason", "kadiya / mason", "kadiya/mason", "kadiya", "mason"],
     vastu_consultant: ["vastu consultant", "vastu"],
     interior_decorator: ["interior decorator", "interior"],
-    upholstery_repair: ["upholstery (sofa/chair) repairing", "upholstery (sofa/chair) repair", "upholstery (sofa/chair)", "upholstery", "sofa"],
+    upholstery_repair: ["upholstery (sofa/chair) repairing", "upholstery (sofa/chair) repair", "upholstery (sofa/chair)", "upholstery sofa chair", "upholstery", "sofa"],
     inverter_battery: ["inverter & battery", "inverter and battery", "inverter", "battery"],
     post_pregnancy_massage: ["post pregnancy massage", "post-pregnancy massage", "pregnancy massage", "postnatal massage", "baby massage", "massage", "malish", "मालिश"],
     trip_driver: ["trip base driver - chauffeur", "trip base driver", "chauffeur", "driver", "car driver", "ड्राइवर", "चालक"],
@@ -314,7 +314,7 @@
   const tradeLabel = (id) => TRADE_LABELS[id] || id;
   // Same exact names as before; only spaces around / ( ) - are ignored, so
   // "Upholstery ( Sofa / Chair )" and "Kadiya / Mason" match the listed names.
-  const tradeKey = (t) => String(t || "").trim().toLowerCase().replace(/[–—]/g, "-").replace(/\s*([\/()\-])\s*/g, "$1").replace(/\s+/g, " ");
+  const tradeKey = (t) => String(t || "").trim().toLowerCase().replace(/[^a-z0-9&]+/g, " ").trim();
   function matchTrade(t) {
     const x = tradeKey(t);
     if (!x) return null;
