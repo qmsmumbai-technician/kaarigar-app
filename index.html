@@ -666,6 +666,9 @@ function initUserApp() {
   const VERIFIED_TICK_SVG_USER = '<svg class="verified-tick" viewBox="0 0 24 24" aria-label="Verified"><path fill="#2E8B57" d="M12 1.5l2.6 2 3.3-.2 1.2 3.1 2.8 1.8-.9 3.2.9 3.2-2.8 1.8-1.2 3.1-3.3-.2-2.6 2-2.6-2-3.3.2-1.2-3.1-2.8-1.8.9-3.2-.9-3.2 2.8-1.8 1.2-3.1 3.3.2z"/><path fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M7.8 12.4l3 3 5.6-6"/></svg>';
   let db = null;
   let fsDocRef = null, fsUpdateDoc = null, fsIncrement = null, fsServerTs = null, fsAddDoc = null, fsColl = null;
+  let fsQuery = null, fsWhere = null, fsOnSnapshot = null;
+  // Only the chosen trade, inside a latitude band around the customer, is loaded (keeps Firestore reads low).
+  let listUnsub = null, listKey = "", listLoaded = false;
 
   tradeGrid.innerHTML = TRADES.map(t => `
     <button class="tile" data-trade="${t.id}">
@@ -712,6 +715,7 @@ function initUserApp() {
       userCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
       geoStatus = "active"; showBanner();
       reverseGeocode(userCoords);
+      subscribeList();
       renderList(); renderHero();
     };
     const onFail = async (err) => {
@@ -743,6 +747,7 @@ function initUserApp() {
     const v = parseFloat(rangePick.value);
     rangeKm = (v >= 5.5 && v <= 50) ? v : DEFAULT_RANGE_KM;
     listStart = 0;
+    subscribeList();
     renderList();
     window.scrollTo(0, 0);
   });
@@ -751,18 +756,52 @@ function initUserApp() {
     currentTrade = trade;
     listStart = 0;
     resetRange();
+    stopList();
     screenServices.style.display = "none";
     screenList.style.display = "block";
     listContent.innerHTML = `<div class="searching"><div class="spinner"></div>SEARCHING LIVE DATABASE…</div>`;
+    subscribeList();
     renderList();
     window.scrollTo(0, 0);
   }
   function closeTrade() {
+    stopList();
     currentTrade = null;
     resetRange();
     screenList.style.display = "none";
     screenServices.style.display = "block";
     window.scrollTo(0, 0);
+  }
+
+  function stopList() {
+    if (listUnsub) { try { listUnsub(); } catch (e) {} }
+    listUnsub = null; listKey = ""; listLoaded = false; allDocs = [];
+  }
+  // Opens a live listener for the chosen trade within a latitude band (1 degree of latitude is about 111 km).
+  // Longitude and exact distance are still checked on the phone, as before.
+  function subscribeList() {
+    if (!currentTrade || !db || !fsQuery) return;
+    const coords = userCoords || DEFAULT_COORDS;
+    const km = Math.max(rangeKm, AREA_ONLY_RANGE_KM);
+    const dLat = km / 111 + 0.003;
+    const lo = coords.lat - dLat, hi = coords.lat + dLat;
+    const key = currentTrade + "|" + lo.toFixed(3) + "|" + hi.toFixed(3);
+    if (key === listKey && listUnsub) return;
+    if (listUnsub) { try { listUnsub(); } catch (e) {} listUnsub = null; }
+    listKey = key; listLoaded = false;
+    const conds = [fsWhere("lat", ">=", lo), fsWhere("lat", "<=", hi)];
+    if (currentTrade !== "__all__") conds.unshift(fsWhere("trades", "array-contains", currentTrade));
+    const thisKey = key;
+    listUnsub = fsOnSnapshot(fsQuery(fsColl(db, "technicians"), ...conds), (snapshot) => {
+      if (thisKey !== listKey) return;
+      allDocs = snapshot.docs.map(d => ({ ...d.data(), _id: d.id }));
+      listLoaded = true;
+      if (currentTrade) renderList();
+    }, (err) => {
+      console.error("Technician list error:", err);
+      listLoaded = true; allDocs = [];
+      if (currentTrade) listContent.innerHTML = `<div class="empty-box">कुछ गड़बड़ हुई। कृपया थोड़ी देर बाद फिर कोशिश करें।</div>`;
+    });
   }
 
   function computeFiltered(trade, maxRange) {
@@ -793,9 +832,7 @@ function initUserApp() {
   }
 
   function renderHero() {
-    if (!db) { heroCount.textContent = "connecting…"; return; }
-    const count = computeFiltered("__all__", DEFAULT_RANGE_KM).length;
-    heroCount.textContent = `${count} technician${count === 1 ? "" : "s"} reachable near you`;
+    heroCount.textContent = "Find home technicians near you";
   }
 
   // Remembers on THIS phone which technicians the customer already called today,
@@ -861,6 +898,7 @@ function initUserApp() {
   function renderList() {
     if (!currentTrade) return;
     if (!db) { listContent.innerHTML = `<div class="searching"><div class="spinner"></div>CONNECTING…</div>`; return; }
+    if (!listLoaded) { listContent.innerHTML = `<div class="searching"><div class="spinner"></div>SEARCHING LIVE DATABASE…</div>`; return; }
     const isAll = currentTrade === "__all__";
     const trade = isAll ? null : TRADE_MAP[currentTrade];
 
@@ -1129,14 +1167,9 @@ function initUserApp() {
       const app = initializeApp(firebaseConfig);
       db = fs.getFirestore(app);
       fsDocRef = fs.doc; fsUpdateDoc = fs.updateDoc; fsIncrement = fs.increment; fsServerTs = fs.serverTimestamp; fsAddDoc = fs.addDoc; fsColl = fs.collection;
-      fs.onSnapshot(fs.collection(db, "technicians"), (snapshot) => {
-        allDocs = snapshot.docs.map(d => ({ ...d.data(), _id: d.id }));
-        renderHero();
-        if (currentTrade) renderList();
-      }, (err) => {
-        heroCount.textContent = "unable to connect";
-        if (currentTrade) listContent.innerHTML = `<div class="empty-box">⚠ ${err.message}</div>`;
-      });
+      fsQuery = fs.query; fsWhere = fs.where; fsOnSnapshot = fs.onSnapshot;
+      renderHero();
+      if (currentTrade) { subscribeList(); renderList(); }
     } catch (e) {
       console.error("Firebase load failed:", e);
       heroCount.textContent = "unable to connect";
