@@ -660,9 +660,9 @@ function initUserApp() {
   const VERIFIED_TICK_SVG_USER = '<svg class="verified-tick" viewBox="0 0 24 24" aria-label="Verified"><path fill="#2E8B57" d="M12 1.5l2.6 2 3.3-.2 1.2 3.1 2.8 1.8-.9 3.2.9 3.2-2.8 1.8-1.2 3.1-3.3-.2-2.6 2-2.6-2-3.3.2-1.2-3.1-2.8-1.8.9-3.2-.9-3.2 2.8-1.8 1.2-3.1 3.3.2z"/><path fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M7.8 12.4l3 3 5.6-6"/></svg>';
   let db = null;
   let fsDocRef = null, fsUpdateDoc = null, fsIncrement = null, fsServerTs = null, fsAddDoc = null, fsColl = null;
-  let fsQuery = null, fsWhere = null, fsOnSnapshot = null;
+  let fsQuery = null, fsWhere = null, fsGetDocs = null;
   // Only the chosen trade, inside a latitude band around the customer, is loaded (keeps Firestore reads low).
-  let listUnsub = null, listKey = "", listLoaded = false;
+  let listKey = "", listLoaded = false;
 
   tradeGrid.innerHTML = TRADES.map(t => `
     <button class="tile" data-trade="${t.id}">
@@ -766,33 +766,71 @@ function initUserApp() {
     window.scrollTo(0, 0);
   }
 
-  function stopList() {
-    if (listUnsub) { try { listUnsub(); } catch (e) {} }
-    listUnsub = null; listKey = ""; listLoaded = false; allDocs = [];
+  // ---- Saved-list cache (15 minutes) -------------------------------------------------------------
+  // The last list fetched for a trade is kept on THIS phone. Re-opening the same trade within 15 minutes,
+  // without moving more than 1 km, shows the saved list and reads nothing from Firebase.
+  const LIST_CACHE_KEY = "kaarigar_list_cache_v1";
+  const LIST_CACHE_MS = 15 * 60 * 1000;
+  const LIST_CACHE_MOVE_KM = 1;
+  let listToken = 0, listFromCacheAt = 0;
+  function cacheRead() { try { return JSON.parse(localStorage.getItem(LIST_CACHE_KEY) || "{}") || {}; } catch (e) { return {}; } }
+  function cacheWrite(o) { try { localStorage.setItem(LIST_CACHE_KEY, JSON.stringify(o)); } catch (e) {} }
+  function cacheGet(trade, coords, km) {
+    const e = cacheRead()[trade];
+    if (!e || !Array.isArray(e.docs) || typeof e.t !== "number") return null;
+    const age = Date.now() - e.t;
+    if (age < 0 || age > LIST_CACHE_MS) return null;
+    if (!(e.km >= km)) return null;
+    if (haversineKm(coords, { lat: e.lat, lng: e.lng }) > LIST_CACHE_MOVE_KM) return null;
+    return e;
   }
-  // Opens a live listener for the chosen trade within a latitude band (1 degree of latitude is about 111 km).
+  function cachePut(trade, coords, km, docs) {
+    const all = cacheRead(), now = Date.now();
+    all[trade] = { t: now, lat: coords.lat, lng: coords.lng, km, docs };
+    const keys = Object.keys(all).filter((k) => all[k] && now - all[k].t <= LIST_CACHE_MS).sort((x, y) => all[y].t - all[x].t).slice(0, 6);
+    const out = {}; keys.forEach((k) => { out[k] = all[k]; });
+    cacheWrite(out);
+  }
+  // Keeps only the fields the list actually uses (times stored as plain milliseconds).
+  function slimTech(d, id) {
+    const u = d.updatedAt && d.updatedAt.toMillis ? d.updatedAt.toMillis() : (d.updatedAt || 0);
+    return { _id: id, name: d.name || "", phone: d.phone || "", trades: Array.isArray(d.trades) ? d.trades : [], lat: d.lat, lng: d.lng,
+             online: d.online === true, updatedAt: u, hidden: d.hidden === true, imported: d.imported === true, verified: d.verified === true };
+  }
+  function stopList() {
+    listToken++; listKey = ""; listLoaded = false; allDocs = []; listFromCacheAt = 0;
+  }
+  function refreshList() { subscribeList(true); renderList(); }
+  // Loads the chosen trade within a latitude band (1 degree of latitude is about 111 km) - one fetch, no live listener.
   // Longitude and exact distance are still checked on the phone, as before.
-  function subscribeList() {
-    if (!currentTrade || !db || !fsQuery) return;
+  function subscribeList(force) {
+    if (!currentTrade || !db || !fsQuery || !fsGetDocs) return;
     const coords = userCoords || DEFAULT_COORDS;
     const km = Math.max(rangeKm, AREA_ONLY_RANGE_KM);
     const dLat = km / 111 + 0.003;
     const lo = coords.lat - dLat, hi = coords.lat + dLat;
     const key = currentTrade + "|" + lo.toFixed(3) + "|" + hi.toFixed(3);
-    if (key === listKey && listUnsub) return;
-    if (listUnsub) { try { listUnsub(); } catch (e) {} listUnsub = null; }
-    listKey = key; listLoaded = false;
+    if (!force && key === listKey) return;
+    listKey = key;
+    const token = ++listToken;
+    if (!force && userCoords) {
+      const c = cacheGet(currentTrade, coords, km);
+      if (c) { allDocs = c.docs; listFromCacheAt = c.t; listLoaded = true; renderList(); return; }
+    }
+    listLoaded = false; listFromCacheAt = 0;
     const conds = [fsWhere("lat", ">=", lo), fsWhere("lat", "<=", hi)];
     if (currentTrade !== "__all__") conds.unshift(fsWhere("trades", "array-contains", currentTrade));
-    const thisKey = key;
-    listUnsub = fsOnSnapshot(fsQuery(fsColl(db, "technicians"), ...conds), (snapshot) => {
-      if (thisKey !== listKey) return;
-      allDocs = snapshot.docs.map(d => ({ ...d.data(), _id: d.id }));
-      listLoaded = true;
+    const trade = currentTrade;
+    fsGetDocs(fsQuery(fsColl(db, "technicians"), ...conds)).then((snapshot) => {
+      if (token !== listToken) return;
+      allDocs = snapshot.docs.map((d) => slimTech(d.data(), d.id));
+      listLoaded = true; listFromCacheAt = 0;
+      if (userCoords) cachePut(trade, coords, km, allDocs);
       if (currentTrade) renderList();
-    }, (err) => {
+    }).catch((err) => {
+      if (token !== listToken) return;
       console.error("Technician list error:", err);
-      listLoaded = true; allDocs = [];
+      listLoaded = true; allDocs = []; listKey = "";
       if (currentTrade) listContent.innerHTML = `<div class="empty-box">कुछ गड़बड़ हुई। कृपया थोड़ी देर बाद फिर कोशिश करें।</div>`;
     });
   }
@@ -928,6 +966,12 @@ function initUserApp() {
       listHeading.innerHTML += `<div style="font-size:11px; color:#8891A0; font-weight:600; font-family:'JetBrains Mono',monospace; margin-top:4px;">Showing ${listStart + 1} to ${pgEnd} of ${byNearest.length} nearest</div>`;
     }
 
+    if (listFromCacheAt) {
+      const mins = Math.floor((Date.now() - listFromCacheAt) / 60000);
+      listHeading.innerHTML += `<div style="font-size:11px; color:#8891A0; font-weight:600; font-family:'JetBrains Mono',monospace; margin-top:4px;">Updated ${mins < 1 ? "just now" : mins + " min ago"} · <span class="refresh-link" style="text-decoration:underline; cursor:pointer; color:#1C2541;">Refresh</span></div>`;
+      const rl = listHeading.querySelector(".refresh-link");
+      if (rl) rl.addEventListener("click", refreshList);
+    }
     if (sorted.length === 0) {
       listContent.innerHTML = rangeKm >= 50
         ? `<div class="empty-box">50 km के अंदर भी कोई कारीगर नहीं मिला। कृपया बाद में फिर देखें।</div>`
@@ -1160,7 +1204,7 @@ function initUserApp() {
       const app = initializeApp(firebaseConfig);
       db = fs.getFirestore(app);
       fsDocRef = fs.doc; fsUpdateDoc = fs.updateDoc; fsIncrement = fs.increment; fsServerTs = fs.serverTimestamp; fsAddDoc = fs.addDoc; fsColl = fs.collection;
-      fsQuery = fs.query; fsWhere = fs.where; fsOnSnapshot = fs.onSnapshot;
+      fsQuery = fs.query; fsWhere = fs.where; fsGetDocs = fs.getDocs;
       renderHero();
       if (currentTrade) { subscribeList(); renderList(); }
     } catch (e) {
