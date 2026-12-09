@@ -62,6 +62,8 @@
   #summary { font-size:13px; font-weight:600; margin:0 0 10px; color:#1C2541; }
   .b-chg { background:#E9E5D9; color:#1C2541; font-size:12px; padding:6px 10px; margin-top:6px; }
   #ct-modal { display:none; position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:50; align-items:center; justify-content:center; padding:20px; }
+  #nm-modal { display:none; position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:50; align-items:center; justify-content:center; padding:20px; }
+  #nm-box { background:#fff; border-radius:14px; padding:18px; width:100%; max-width:380px; box-shadow:0 8px 28px rgba(0,0,0,.3); }
   #ct-box { background:#fff; border-radius:14px; padding:18px; width:100%; max-width:380px; box-shadow:0 8px 28px rgba(0,0,0,.3); }
   .b-help { background:#E6EEF9; color:#1C2541; border:1px solid #C9D6EE; }
   #help-modal { display:none; position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:60; align-items:center; justify-content:center; padding:14px; }
@@ -86,6 +88,16 @@
     <span id="help-dots"></span>
     <button class="b-main" id="help-next" type="button">Next</button>
   </div>
+</div></div>
+
+<div id="nm-modal"><div id="nm-box">
+  <h1 style="font-size:17px">Edit name</h1>
+  <div class="tr" id="nm-who" style="font-size:12.5px;color:#6B7280;margin:4px 0 10px"></div>
+  <label for="nm-input">Name shown to customers</label>
+  <input type="text" id="nm-input" maxlength="60" autocomplete="off" style="width:100%" />
+  <div class="muted" style="font-size:12px;margin-top:6px">Up to 60 characters. Customers see the new name straight away.</div>
+  <div class="row" style="margin:14px 0 0"><button class="b-ok" id="nm-save" type="button">Save</button><button class="b-ghost" id="nm-cancel" type="button">Cancel</button></div>
+  <div id="nm-msg" class="muted" style="margin-top:8px"></div>
 </div></div>
 
 <div id="ct-modal"><div id="ct-box">
@@ -558,7 +570,8 @@
               ${notJoined(r) ? '<div class="tr msgd" data-msg="' + esc(r.id) + '" style="' + (outreach[r.id] ? 'color:#8B5E1E' : 'color:#2B6CB0') + ';font-weight:700">' + msgText(r.id) + '</div>' : ""}
               <div class="ld">${leadsText(r)}</div>${remMap[r.id] === istToday() ? '<div class="tr" style="color:#1F6B42;font-weight:600">🔔 Reminded today</div>' : ""}${activeToday(r) ? '<div class="tr" style="color:#1F6B42;font-weight:600">' + (liveNow(r) ? "Online now" : "Active " + ago(ms(r.updatedAt))) + '</div>' : ""}${ms(r.lastLeadAt) ? '<div class="tr" style="color:#1F6B42;font-weight:600">Last enquiry ' + ago(ms(r.lastLeadAt)) + '</div>' : ""}${notJoined(r) ? '<div class="tr">Added by you · ' + esc(r.area || "") + '</div>' : ""}</td>
           <td>${(() => { const st = statusOf(r); return `<span class="chipf ${st.cls}">${st.label}</span><div class="tr">${esc(st.extra)}</div>`; })()}
-              <div style="margin-top:4px"><span class="badge ${r.verified === true ? "b-yes" : "b-no"}">${r.verified === true ? "Verified" : "Unverified"}</span></div></td>
+              <div style="margin-top:4px"><span class="badge ${r.verified === true ? "b-yes" : "b-no"}">${r.verified === true ? "Verified" : "Unverified"}</span></div>
+              <div style="margin-top:6px"><button type="button" class="nm-edit" data-id="${esc(r.id)}" style="background:#1C2541;color:#fff;font-size:12px;font-weight:700;padding:6px 10px;border:0;border-radius:8px;cursor:pointer">✎ Edit name</button></div></td>
           <td><a class="wa"${notJoined(r) ? ' data-track="' + esc(r.id) + '"' : ""} href="${IS_MOBILE ? "whatsapp://send?phone=" + esc(wa) + waQ : "https://wa.me/" + esc(wa) + waQ}"${IS_MOBILE ? "" : ' target="_blank" rel="noopener"'}>WhatsApp</a>${enqBlock(r.id)}</td>
         </tr>`;
       }).join("");
@@ -623,6 +636,38 @@
       render();
     } catch (err) {
       $("ct-msg").textContent = "⚠ Couldn't save: " + err.message; $("ct-save").disabled = false;
+    }
+  });
+
+  // ---- Edit a technician's name (admin only) ----
+  let nmRec = null;
+  $("rows").addEventListener("click", (e) => {
+    const b = e.target.closest && e.target.closest("button.nm-edit");
+    if (!b) return;
+    nmRec = records.find((r) => r.id === b.dataset.id);
+    if (!nmRec) return;
+    $("nm-who").textContent = nmRec.id + " · " + ((nmRec.trades || []).map(tradeLabel).join(", ") || "no trade");
+    $("nm-input").value = nmRec.name || "";
+    $("nm-msg").textContent = ""; $("nm-save").disabled = false;
+    $("nm-modal").style.display = "flex";
+    setTimeout(() => $("nm-input").focus(), 50);
+  });
+  $("nm-cancel").addEventListener("click", () => { $("nm-modal").style.display = "none"; nmRec = null; });
+  $("nm-save").addEventListener("click", async () => {
+    if (!nmRec) return;
+    const name = $("nm-input").value.replace(/\s+/g, " ").trim().slice(0, 60);
+    if (!name) { $("nm-msg").textContent = "Please type a name."; return; }
+    if (name === (nmRec.name || "")) { $("nm-modal").style.display = "none"; nmRec = null; return; }
+    $("nm-save").disabled = true; $("nm-msg").textContent = "Saving…";
+    try {
+      await F.updateDoc(F.doc(db, "technicians", nmRec.id), { name });
+      nmRec.name = name;
+      $("nm-modal").style.display = "none";
+      setStatus(`✓ Name saved: ${name} (${nmRec.id}).`, "ok");
+      nmRec = null;
+      render();
+    } catch (err) {
+      $("nm-msg").textContent = "⚠ Couldn't save: " + (err.code || err.message); $("nm-save").disabled = false;
     }
   });
 
