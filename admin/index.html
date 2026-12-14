@@ -202,6 +202,7 @@
     <div class="row" style="margin:8px 0 0"><button class="b-warn" id="rem-toggle" type="button" disabled>Pause reminders</button></div>
   </div>
 
+  <div id="list-info" class="row" style="margin:0 0 8px;align-items:center;gap:8px"><span id="list-count" class="muted" style="font-size:13px"></span><button class="b-ghost" id="btn-tickmatch" type="button" style="display:none"></button></div>
   <table>
     <thead>
       <tr>
@@ -213,6 +214,7 @@
     </thead>
     <tbody id="rows"><tr><td colspan="4" class="muted">Loading…</td></tr></tbody>
   </table>
+  <div style="margin:10px 0"><button class="b-ghost" id="btn-more" type="button" style="display:none;width:100%"></button></div>
   <div id="status"></div>
   <p class="muted" style="margin-top:14px">To verify: check the WhatsApp message you received. The <b>sender's number</b> must match the phone shown here. Then tick the row and tap Mark Verified.</p>
 </div>
@@ -503,7 +505,20 @@
     else setStatus(`✓ ${done} technician(s) added. Use the filter "Added by me · not joined yet" to message them.`, "ok");
   });
 
-  function selectedIds() { return Array.from(document.querySelectorAll(".row-check:checked")).map((c) => c.dataset.id); }
+  const PAGE = 100;
+  let shown = PAGE, lastList = [], matchAll = false;
+  function selectedIds() { return matchAll ? lastList.map((r) => r.id) : Array.from(document.querySelectorAll(".row-check:checked")).map((c) => c.dataset.id); }
+  function refreshInfo() {
+    const n = lastList.length, vis = Math.min(shown, n);
+    $("list-count").textContent = n ? `Showing ${vis} of ${n}` : "";
+    const b = $("btn-tickmatch");
+    if (n > vis || matchAll) {
+      b.style.display = "";
+      b.textContent = matchAll ? `✓ All ${n} ticked (tap to clear)` : `Tick all ${n} matching`;
+    } else b.style.display = "none";
+    const m = $("btn-more");
+    if (m) { m.style.display = n > vis ? "" : "none"; m.textContent = `Show ${Math.min(PAGE, n - vis)} more (${n - vis} left)`; }
+  }
   function updateButtons() {
     const n = selectedIds().length;
     $("btn-verify").textContent = `Mark Verified (${n})`;
@@ -554,7 +569,8 @@
       (none ? '<option value="__none">No area (' + none + ")</option>" : "");
     sel.value = (keep && Array.from(sel.options).some((o) => o.value === keep)) ? keep : "";
   }
-  function render() {
+  function render(keep) {
+    if (keep !== true) { shown = PAGE; matchAll = false; }
     buildAreaOptions();
     const q = $("search").value.trim().toLowerCase();
     const f = $("filter").value;
@@ -576,10 +592,11 @@
     if (f === "followupdue") list.sort((x, y) => outreach[x.id].at - outreach[y.id].at);
     if (f === "activetoday") list.sort((x, y) => ms(y.updatedAt) - ms(x.updatedAt));
     if (f === "gotenq") list.sort((x, y) => (ms(y.lastLeadAt) - ms(x.lastLeadAt)) || ((y.leadCount || 0) - (x.leadCount || 0)));
+    lastList = list;
     if (!list.length) {
       $("rows").innerHTML = `<tr><td colspan="4" class="muted">No records here.</td></tr>`;
     } else {
-      $("rows").innerHTML = list.map((r) => {
+      $("rows").innerHTML = list.slice(0, shown).map((r) => {
         const ph = digits(r.phone || r.id);
         const wa = ph.length === 10 ? "91" + ph : ph;
         const waText = notJoined(r) ? encodeURIComponent(waMessage(r)) : "";
@@ -599,7 +616,11 @@
       }).join("");
     }
     $("check-all").checked = false;
-    document.querySelectorAll(".row-check").forEach((c) => c.addEventListener("change", updateButtons));
+    document.querySelectorAll(".row-check").forEach((c) => {
+      if (matchAll) c.checked = true;
+      c.addEventListener("change", () => { if (matchAll) { matchAll = false; refreshInfo(); } updateButtons(); });
+    });
+    refreshInfo();
     updateButtons();
   }
 
@@ -655,7 +676,7 @@
       ctRec.trades = next;
       $("ct-modal").style.display = "none";
       setStatus(`✓ ${ctRec.name || ctRec.id}: now ${next.map(tradeLabel).join(" + ")}.`, "ok");
-      render();
+      render(true);
     } catch (err) {
       $("ct-msg").textContent = "⚠ Couldn't save: " + err.message; $("ct-save").disabled = false;
     }
@@ -687,7 +708,7 @@
       $("nm-modal").style.display = "none";
       setStatus(`✓ Name saved: ${name} (${nmRec.id}).`, "ok");
       nmRec = null;
-      render();
+      render(true);
     } catch (err) {
       $("nm-msg").textContent = "⚠ Couldn't save: " + (err.code || err.message); $("nm-save").disabled = false;
     }
@@ -997,16 +1018,33 @@
     });
   });
   $("btn-delete").addEventListener("click", () => {
-    const names = selectedIds().map((id) => { const r = records.find((x) => x.id === id); return r && r.name ? `${r.name} (${id})` : id; }).join("\n");
-    if (!confirm(`Delete ${selectedIds().length} record(s)? This cannot be undone:\n\n${names}`)) return;
+    const allIds = selectedIds();
+    const names = allIds.slice(0, 15).map((id) => { const r = records.find((x) => x.id === id); return r && r.name ? `${r.name} (${id})` : id; }).join("\n") + (allIds.length > 15 ? `\n…and ${allIds.length - 15} more` : "");
+    if (!confirm(`Delete ${allIds.length} record(s)? This cannot be undone:\n\n${names}`)) return;
     runBatch("Deleting", (id) => F.deleteDoc(F.doc(db, "technicians", id)));
   });
 
   $("check-all").addEventListener("change", () => {
+    matchAll = false;
     document.querySelectorAll(".row-check").forEach((c) => { c.checked = $("check-all").checked; });
+    refreshInfo();
     updateButtons();
   });
-  $("search").addEventListener("input", render);
+  $("btn-tickmatch").addEventListener("click", () => {
+    matchAll = !matchAll;
+    document.querySelectorAll(".row-check").forEach((c) => { c.checked = matchAll; });
+    refreshInfo();
+    updateButtons();
+  });
+  $("btn-more").addEventListener("click", () => {
+    const keepChecked = new Set(Array.from(document.querySelectorAll(".row-check:checked")).map((c) => c.dataset.id));
+    shown += PAGE;
+    render(true);
+    document.querySelectorAll(".row-check").forEach((c) => { if (keepChecked.has(c.dataset.id)) c.checked = true; });
+    updateButtons();
+  });
+  let searchTimer = null;
+  $("search").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(render, 500); });
   $("filter").addEventListener("change", render);
   $("area-filter").addEventListener("change", render);
   $("btn-refresh").addEventListener("click", loadRecords);
