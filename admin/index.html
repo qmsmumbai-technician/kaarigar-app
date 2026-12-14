@@ -137,7 +137,7 @@
   </div>
 
   <div class="row">
-    <input type="text" id="search" placeholder="Search name, phone or trade…" />
+    <input type="text" id="search" placeholder="Search name, phone, trade or area…" />
     <select id="filter">
       <option value="followup" selected>Needs follow-up</option>
       <option value="trialover">Trial over</option>
@@ -156,6 +156,9 @@
       <option value="unverified">Unverified</option>
     </select>
     <button class="b-ghost" id="btn-refresh" type="button">Refresh</button>
+  </div>
+  <div class="row">
+    <select id="area-filter" style="width:100%"><option value="">All areas</option></select>
   </div>
   <div class="grid2">
     <button class="b-ok" id="btn-verify" type="button" disabled>Mark Verified (0)</button>
@@ -535,10 +538,29 @@
       .catch((err) => setStatus("⚠ Could not save the 'Messaged' mark: " + (err.code || err.message), "err"));
   });
 
+  function areaKey(a) { return String(a || "").toLowerCase().replace(/[–—]/g, "-").replace(/[\s,.]+/g, " ").trim(); }
+  function buildAreaOptions() {
+    const sel = $("area-filter"), keep = sel.value, map = {}, cnt = {};
+    let none = 0;
+    records.forEach((r) => {
+      const k = areaKey(r.area);
+      if (!k) { none++; return; }
+      cnt[k] = (cnt[k] || 0) + 1;
+      if (!map[k]) map[k] = String(r.area).replace(/\s+/g, " ").trim();
+    });
+    const keys = Object.keys(map).sort((x, y) => map[x].localeCompare(map[y]));
+    sel.innerHTML = '<option value="">All areas (' + records.length + ')</option>' +
+      keys.map((k) => '<option value="' + esc(k) + '">' + esc(map[k]) + " (" + cnt[k] + ")</option>").join("") +
+      (none ? '<option value="__none">No area (' + none + ")</option>" : "");
+    sel.value = (keep && Array.from(sel.options).some((o) => o.value === keep)) ? keep : "";
+  }
   function render() {
+    buildAreaOptions();
     const q = $("search").value.trim().toLowerCase();
     const f = $("filter").value;
+    const af = $("area-filter").value;
     const list = records.filter((r) => {
+      if (af === "__none" ? areaKey(r.area) !== "" : (af && areaKey(r.area) !== af)) return false;
       if (f === "verified" && r.verified !== true) return false;
       if (f === "unverified" && r.verified === true) return false;
       if (f === "notjoined" && !notJoined(r)) return false;
@@ -549,7 +571,7 @@
       if (f === "remindedtoday" && remMap[r.id] !== istToday()) return false;
       if (f === "notreminded" && !(r.id in remMap && remMap[r.id] !== istToday())) return false;
       if (["followup", "trialover", "trialrunning", "paid", "hidden"].includes(f) && statusOf(r).key !== f) return false;
-      return !q || (r.name || "").toLowerCase().includes(q) || r.id.includes(q) || (r.trades || []).map(tradeLabel).join(" ").toLowerCase().includes(q);
+      return !q || (r.name || "").toLowerCase().includes(q) || r.id.includes(q) || (r.trades || []).map(tradeLabel).join(" ").toLowerCase().includes(q) || (r.area || "").toLowerCase().includes(q);
     });
     if (f === "followupdue") list.sort((x, y) => outreach[x.id].at - outreach[y.id].at);
     if (f === "activetoday") list.sort((x, y) => ms(y.updatedAt) - ms(x.updatedAt));
@@ -986,6 +1008,7 @@
   });
   $("search").addEventListener("input", render);
   $("filter").addEventListener("change", render);
+  $("area-filter").addEventListener("change", render);
   $("btn-refresh").addEventListener("click", loadRecords);
 
   function showApp(user) {
