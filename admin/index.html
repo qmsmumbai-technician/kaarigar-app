@@ -63,6 +63,8 @@
   .b-chg { background:#E9E5D9; color:#1C2541; font-size:12px; padding:6px 10px; margin-top:6px; }
   #ct-modal { display:none; position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:50; align-items:center; justify-content:center; padding:20px; }
   #nm-modal { display:none; position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:50; align-items:center; justify-content:center; padding:20px; }
+  #ll-modal { display:none; position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:50; align-items:center; justify-content:center; padding:20px; }
+  #ll-box { background:#fff; border-radius:14px; padding:18px; width:100%; max-width:380px; box-shadow:0 8px 28px rgba(0,0,0,.3); }
   #nm-box { background:#fff; border-radius:14px; padding:18px; width:100%; max-width:380px; box-shadow:0 8px 28px rgba(0,0,0,.3); }
   #ct-box { background:#fff; border-radius:14px; padding:18px; width:100%; max-width:380px; box-shadow:0 8px 28px rgba(0,0,0,.3); }
   .b-help { background:#E6EEF9; color:#1C2541; border:1px solid #C9D6EE; }
@@ -90,6 +92,18 @@
   </div>
 </div></div>
 
+<div id="ll-modal"><div id="ll-box">
+  <h1 style="font-size:17px">Set location</h1>
+  <div class="tr" id="ll-who" style="font-size:12.5px;color:#6B7280;margin:4px 0 10px"></div>
+  <label for="ll-input">Google Maps long link, or lat, lng</label>
+  <input type="text" id="ll-input" autocomplete="off" style="width:100%" placeholder="19.4102, 72.8366" />
+  <div class="muted" style="font-size:12px;margin-top:6px">In Google Maps, long-press the exact spot and copy the numbers, or paste the long link. Short links (maps.app.goo.gl) do not work.</div>
+  <label for="ll-area" style="display:block;margin-top:10px">Area name (optional)</label>
+  <input type="text" id="ll-area" maxlength="40" autocomplete="off" style="width:100%" />
+  <div id="ll-found" style="margin-top:10px;font-size:13px"></div>
+  <div class="row" style="margin:14px 0 0"><button class="b-ok" id="ll-save" type="button">Save</button><button class="b-ghost" id="ll-cancel" type="button">Cancel</button></div>
+  <div id="ll-msg" class="muted" style="margin-top:8px"></div>
+</div></div>
 <div id="nm-modal"><div id="nm-box">
   <h1 style="font-size:17px">Edit name</h1>
   <div class="tr" id="nm-who" style="font-size:12.5px;color:#6B7280;margin:4px 0 10px"></div>
@@ -610,7 +624,7 @@
               <div class="ld">${leadsText(r)}</div>${remMap[r.id] === istToday() ? '<div class="tr" style="color:#1F6B42;font-weight:600">🔔 Reminded today</div>' : ""}${activeToday(r) ? '<div class="tr" style="color:#1F6B42;font-weight:600">' + (liveNow(r) ? "Online now" : "Active " + ago(ms(r.updatedAt))) + '</div>' : ""}${ms(r.lastLeadAt) ? '<div class="tr" style="color:#1F6B42;font-weight:600">Last enquiry ' + ago(ms(r.lastLeadAt)) + '</div>' : ""}${notJoined(r) ? '<div class="tr">Added by you · ' + esc(r.area || "") + '</div>' : ""}${(typeof r.lat === "number" && typeof r.lng === "number") ? '<div class="tr"><a href="https://www.google.com/maps/search/?api=1&query=' + r.lat + ',' + r.lng + '" style="color:#1C4E9D;font-weight:600;text-decoration:none">📍 Map</a></div>' : ""}</td>
           <td>${(() => { const st = statusOf(r); return `<span class="chipf ${st.cls}">${st.label}</span><div class="tr">${esc(st.extra)}</div>`; })()}
               <div style="margin-top:4px"><span class="badge ${r.verified === true ? "b-yes" : "b-no"}">${r.verified === true ? "Verified" : "Unverified"}</span></div>
-              <div style="margin-top:6px"><button type="button" class="nm-edit" data-id="${esc(r.id)}" style="background:#1C2541;color:#fff;font-size:12px;font-weight:700;padding:6px 10px;border:0;border-radius:8px;cursor:pointer">✎ Edit name</button></div></td>
+              <div style="margin-top:6px"><button type="button" class="nm-edit" data-id="${esc(r.id)}" style="background:#1C2541;color:#fff;font-size:12px;font-weight:700;padding:6px 10px;border:0;border-radius:8px;cursor:pointer">✎ Edit name</button> <button type="button" class="ll-edit" data-id="${esc(r.id)}" style="background:#1C2541;color:#fff;font-size:12px;font-weight:700;padding:6px 10px;border:0;border-radius:8px;cursor:pointer;margin-top:6px">📍 Set location</button></div></td>
           <td><a class="wa"${notJoined(r) ? ' data-track="' + esc(r.id) + '"' : ""} href="${IS_MOBILE ? "whatsapp://send?phone=" + esc(wa) + waQ : "https://wa.me/" + esc(wa) + waQ}"${IS_MOBILE ? "" : ' target="_blank" rel="noopener"'}>WhatsApp</a>${enqBlock(r.id)}</td>
         </tr>`;
       }).join("");
@@ -679,6 +693,54 @@
       render(true);
     } catch (err) {
       $("ct-msg").textContent = "⚠ Couldn't save: " + err.message; $("ct-save").disabled = false;
+    }
+  });
+
+  // ---- Set a technician's exact location (admin only) ----
+  let llRec = null, llPin = null;
+  function llCheck() {
+    const v = $("ll-input").value.trim();
+    llPin = null;
+    if (!v) { $("ll-found").innerHTML = ""; return; }
+    const r = pullPin(v);
+    if (r.pin) {
+      llPin = r.pin;
+      $("ll-found").innerHTML = '<span style="color:#1F6B42;font-weight:600">Found: ' + r.pin.lat.toFixed(5) + ", " + r.pin.lng.toFixed(5) + '</span> · <a href="https://www.google.com/maps/search/?api=1&query=' + r.pin.lat + "," + r.pin.lng + '" target="_blank" rel="noopener">Check on map</a>';
+    } else {
+      $("ll-found").innerHTML = '<span style="color:#B3261E">' + esc(r.note || "Could not find a position. Paste the long link or lat, lng.") + "</span>";
+    }
+  }
+  $("rows").addEventListener("click", (e) => {
+    const b = e.target.closest && e.target.closest("button.ll-edit");
+    if (!b) return;
+    llRec = records.find((r) => r.id === b.dataset.id);
+    if (!llRec) return;
+    llPin = null;
+    $("ll-who").textContent = (llRec.name || "") + " · " + llRec.id;
+    $("ll-input").value = ""; $("ll-area").value = llRec.area || "";
+    $("ll-found").innerHTML = ""; $("ll-msg").textContent = ""; $("ll-save").disabled = false;
+    $("ll-modal").style.display = "flex";
+    setTimeout(() => $("ll-input").focus(), 50);
+  });
+  $("ll-input").addEventListener("input", llCheck);
+  $("ll-cancel").addEventListener("click", () => { $("ll-modal").style.display = "none"; llRec = null; });
+  $("ll-save").addEventListener("click", async () => {
+    if (!llRec) return;
+    llCheck();
+    if (!llPin) { $("ll-msg").textContent = "Paste a valid long link or lat, lng first."; return; }
+    const area = $("ll-area").value.replace(/\s+/g, " ").trim().slice(0, 40);
+    const upd = { lat: llPin.lat, lng: llPin.lng };
+    if (area) upd.area = area;
+    $("ll-save").disabled = true; $("ll-msg").textContent = "Saving…";
+    try {
+      await F.updateDoc(F.doc(db, "technicians", llRec.id), upd);
+      llRec.lat = upd.lat; llRec.lng = upd.lng; if (upd.area) llRec.area = upd.area;
+      $("ll-modal").style.display = "none";
+      setStatus(`✓ Location saved: ${llRec.name || llRec.id} (${llRec.id}).`, "ok");
+      llRec = null;
+      render(true);
+    } catch (err) {
+      $("ll-msg").textContent = "⚠ Couldn't save: " + (err.code || err.message); $("ll-save").disabled = false;
     }
   });
 
